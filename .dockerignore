@@ -1,0 +1,27 @@
+.git
+.gitignore
+.cursor
+.claude
+.idea
+.vscode
+
+# Dependencias y artefactos de compilación
+target
+node_modules
+public/build
+public/hot
+bootstrap/ssr
+
+# Secretos y datos locales
+.env
+.env.*
+!.env.example
+storage/app/*
+storage/logs/*
+*.sqlite
+
+# Docker
+Dockerfile
+compose*.yaml
+compose*.yml
+docker-compose*.yml

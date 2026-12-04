@@ -1,0 +1,69 @@
+# Entorno de DESARROLLO para Laravel Rust.
+#
+#   docker compose run --rm app laravel new --rust <nombre>   # solo si aún no hay proyecto
+#   docker compose up -d --build       # app + worker + Vite (`laravel dev`) y PostgreSQL
+#   docker compose exec app laravel migrate
+#   docker compose exec app laravel route:list
+#
+# Si tu UID/GID no es 1000, expórtalos antes: HOST_UID=$(id -u) HOST_GID=$(id -g)
+#
+# Para producción usa compose.prod.yaml.
+
+name: laravel-rust
+
+services:
+  app:
+    build:
+      context: .
+      target: dev
+      args:
+        UID: ${HOST_UID:-1000}
+        GID: ${HOST_GID:-1000}
+    working_dir: /app
+    # `laravel dev` arranca la aplicación, un queue worker y Vite Plus; recompila al cambiar el código.
+    command: ["laravel", "dev"]
+    ports:
+      - "${APP_PORT:-8000}:8000"
+      - "${VITE_PORT:-5173}:5173"
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      # Dentro del contenedor el servidor debe escuchar en todas las interfaces.
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8000"
+      # Vite debe escuchar en todas las interfaces para que el puerto publicado funcione. Requiere en
+      # vite.config.ts:  server: { host: process.env.VITE_HOST ?? 'localhost', hmr: { host: 'localhost' } }
+      VITE_HOST: 0.0.0.0
+      DB_CONNECTION: postgres
+      DATABASE_URL: postgres://postgres:${DB_PASSWORD:-secret}@db:5432/${DB_DATABASE:-laravel}
+    volumes:
+      - .:/app
+      # Registry y artefactos de compilación (CARGO_TARGET_DIR) en volúmenes nombrados: más rápido que el bind mount en WSL.
+      - cargo-home:/home/app/.cargo
+      - cargo-target:/home/app/target
+    depends_on:
+      db:
+        condition: service_healthy
+    tty: true
+    stdin_open: true
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+      POSTGRES_DB: ${DB_DATABASE:-laravel}
+    ports:
+      - "${DB_FORWARD_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${DB_DATABASE:-laravel}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  cargo-home:
+  cargo-target:
+  db-data:

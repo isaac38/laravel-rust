@@ -1,0 +1,93 @@
+# Despliegue de PRODUCCIÓN para Laravel Rust (https://laravel.com/rust/docs/deployment).
+#
+#   # Genera una clave distinta a la de desarrollo:
+#   docker compose run --rm app laravel key:generate --show
+#
+#   docker compose -f compose.prod.yaml up -d --build
+#
+# Variables obligatorias (en el entorno o en un archivo `.env` junto a este compose):
+#   APP_KEY, APP_URL, DB_PASSWORD
+
+name: laravel-rust-prod
+
+x-app: &app
+  build:
+    context: .
+    target: prod
+  image: laravel-rust:prod
+  restart: unless-stopped
+  environment: &app-env
+    APP_ENV: production
+    APP_DEBUG: "false"
+    APP_KEY: ${APP_KEY:?Define APP_KEY (base64:...)}
+    # Laravel solo responde a peticiones del host de APP_URL (y sus subdominios).
+    APP_URL: ${APP_URL:?Define APP_URL, p. ej. https://example.com}
+    SERVER_HOST: 0.0.0.0
+    SERVER_PORT: "8000"
+    DB_CONNECTION: postgres
+    DATABASE_URL: postgres://app:${DB_PASSWORD:?Define DB_PASSWORD}@db:5432/${DB_DATABASE:-laravel}
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  app:
+    <<: *app
+    environment:
+      <<: *app-env
+      # Las migraciones corren solo en este servicio (si hay varios servidores, en uno solo).
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      # Debe ser menor que stop_grace_period.
+      SERVER_SHUTDOWN_TIMEOUT: "20"
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    stop_grace_period: 30s
+    volumes:
+      - app-storage:/app/storage
+
+  queue:
+    <<: *app
+    command: ["queue:work"]
+    stop_grace_period: 30s
+    healthcheck:
+      disable: true
+    volumes:
+      - app-storage:/app/storage
+    depends_on:
+      app:
+        condition: service_healthy
+
+  # Equivalente a la entrada de cron `* * * * * ./app schedule:run`.
+  scheduler:
+    <<: *app
+    entrypoint: ["/usr/bin/tini", "--"]
+    command:
+      - sh
+      - -c
+      - 'while true; do ./server schedule:run; sleep 60; done'
+    healthcheck:
+      disable: true
+    volumes:
+      - app-storage:/app/storage
+    depends_on:
+      app:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD}
+      POSTGRES_DB: ${DB_DATABASE:-laravel}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d ${DB_DATABASE:-laravel}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  app-storage:
+  db-data:
